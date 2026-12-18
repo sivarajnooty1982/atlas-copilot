@@ -1,0 +1,1 @@
+An enterprise support-and-knowledge copilot project built throughout the Python to Agentic AI program. The initial version establishes a reproducible Python package; product capabilities will be added incrementally.
