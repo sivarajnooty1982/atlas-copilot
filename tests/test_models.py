@@ -1,8 +1,8 @@
 from typing import cast
 
 import pytest
-from atlas_copilot.errors import AtlasError, ValidationError
 
+from atlas_copilot.errors import AtlasError, ValidationError
 from atlas_copilot.models import (
     AgentRun,
     AgentRunStatus,
