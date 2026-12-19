@@ -16,3 +16,6 @@ class NotFoundError(RecoverableError):
 
 class DependencyError(RecoverableError):
     """An external dependency prevented an operation from completing."""
+
+class IngestionError(AtlasError):
+    """An ingestion source or corpus could not be processed safely."""
