@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from functools import partial
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from atlas_copilot.errors import IngestionError
+from atlas_copilot.ingest import (
+    CorpusRecord,
+    load_csv_tickets,
+    load_markdown,
+    load_rest_from_environment,
+    merge_corpus,
+)
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+
+
+class IngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    markdown_paths: list[Path] = Field(default_factory=list)
+    csv_paths: list[Path] = Field(default_factory=list)
+    include_rest: bool = False
+
+    @model_validator(mode="after")
+    def require_source(self) -> IngestRequest:
+        if not (self.markdown_paths or self.csv_paths or self.include_rest):
+            raise ValueError("at least one ingestion source is required")
+        return self
+
+
+class IngestResponse(BaseModel):
+    ingested: int
+    total_documents: int
+
+
+class DocumentsResponse(BaseModel):
+    items: list[CorpusRecord]
+    total: int
+    offset: int
+    limit: int
+
+
+def create_app(
+    *,
+    max_concurrency: int = 5,
+    data_dir: Path | None = None,
+) -> FastAPI:
+    if max_concurrency < 1:
+        raise ValueError("max_concurrency must be at least 1")
+    source_root = (
+        data_dir or Path(os.environ.get("ATLAS_DATA_DIR", "/data"))
+    ).resolve()
+
+    def resolve_source(path: Path) -> Path:
+        resolved = (
+            (source_root / path).resolve() if not path.is_absolute() else path.resolve()
+        )
+        if not resolved.is_relative_to(source_root):
+            raise HTTPException(
+                status_code=422,
+                detail="ingestion paths must stay inside ATLAS_DATA_DIR",
+            )
+        return resolved
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        application.state.documents = {}
+        application.state.documents_lock = asyncio.Lock()
+        application.state.ingest_semaphore = asyncio.Semaphore(max_concurrency)
+        yield
+
+    app = FastAPI(
+        title="Atlas Copilot API",
+        description="Async service for ingesting and browsing the Atlas corpus.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    @app.get("/health", response_model=HealthResponse, tags=["health"])
+    async def health() -> HealthResponse:
+        return HealthResponse()
+
+    @app.post("/ingest", response_model=IngestResponse, tags=["ingestion"])
+    async def ingest(
+        payload: IngestRequest,
+        request: Request,
+    ) -> IngestResponse:
+        loaders: list[Callable[[], list[CorpusRecord]]] = []
+        loaders.extend(
+            partial(load_markdown, [resolve_source(path)])
+            for path in payload.markdown_paths
+        )
+        loaders.extend(
+            partial(load_csv_tickets, resolve_source(path))
+            for path in payload.csv_paths
+        )
+        if payload.include_rest:
+            loaders.append(load_rest_from_environment)
+
+        async def run_limited(
+            loader: Callable[[], list[CorpusRecord]],
+        ) -> list[CorpusRecord]:
+            async with request.app.state.ingest_semaphore:
+                return await asyncio.to_thread(loader)
+
+        try:
+            batches = await asyncio.gather(*(run_limited(loader) for loader in loaders))
+        except IngestionError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        records = merge_corpus(*batches) if any(batches) else []
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        added = 0
+        async with request.app.state.documents_lock:
+            for record in records:
+                if record.record_id not in documents:
+                    documents[record.record_id] = record
+                    added += 1
+
+            total_documents = len(documents)
+
+        return IngestResponse(ingested=added, total_documents=total_documents)
+
+    @app.get("/documents", response_model=DocumentsResponse, tags=["documents"])
+    async def documents(
+        request: Request,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=20, ge=1, le=100),
+    ) -> DocumentsResponse:
+        stored: dict[str, CorpusRecord] = request.app.state.documents
+        items = sorted(stored.values(), key=lambda record: record.record_id)
+        return DocumentsResponse(
+            items=items[offset : offset + limit],
+            total=len(items),
+            offset=offset,
+            limit=limit,
+        )
+
+    return app
+
+
+app = create_app()
