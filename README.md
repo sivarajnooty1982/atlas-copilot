@@ -47,3 +47,23 @@ docker run --rm -p 8000:8000 -v "${PWD}/data:/data" -e OPENAI_API_KEY atlas-copi
 ```
 
 Check the container health endpoint at `http://localhost:8000/health`. Set `ATLAS_TICKETS_API_URL` and `ATLAS_API_TOKEN` with Docker's `-e` option when REST ingestion needs them. The model API key is passed from the host environment and is not stored in the image.
+
+## Run the web client
+
+The React + TypeScript client lives in `web/`. Install its dependencies and start Vite:
+
+```powershell
+Set-Location .\web
+npm.cmd install
+npm.cmd run dev
+```
+
+Open `http://localhost:5173`. To make summary requests work, start the API in another terminal at `http://localhost:8000` and configure `OPENAI_API_KEY` there. Vite proxies `/api/*` to the FastAPI service.
+
+Run the UI tests and production build from `web/`:
+
+```powershell
+npm.cmd test
+npm.cmd run build
+npm.cmd audit
+```
