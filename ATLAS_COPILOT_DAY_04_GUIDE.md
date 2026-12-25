@@ -364,11 +364,11 @@ __pycache__
 .ruff_cache
 ```
 
-Build and run the image from the project directory. Mount the data directory read-only because ingestion only needs to read its source files.
+Build and run the image from the project directory. Mount the data directory at `/data`; Day 5 uses this directory for its persistent SQLite telemetry store, so the volume must be writable.
 
 ```powershell
 docker build -t atlas-copilot .
-docker run --rm -p 8000:8000 -v "${PWD}/data:/data:ro" atlas-copilot
+docker run --rm -p 8000:8000 -v "${PWD}/data:/data" atlas-copilot
 ```
 
 In another terminal, confirm the container responds:

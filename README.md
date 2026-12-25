@@ -1,4 +1,4 @@
-An enterprise support-and-knowledge copilot project built throughout the Python to Agentic AI program. The project now includes an async FastAPI service for ingesting and browsing its support corpus.
+An enterprise support-and-knowledge copilot project built throughout the Python to Agentic AI program. The project includes an async FastAPI service for corpus ingestion, document browsing, and schema-validated support-ticket summaries from an OpenAI-compatible model provider.
 
 ## Run the API locally
 
@@ -9,7 +9,7 @@ $env:ATLAS_DATA_DIR = (Join-Path $PWD "data")
 uv run uvicorn atlas_copilot.api:app --reload
 ```
 
-The service exposes `GET /health`, `POST /ingest`, and `GET /documents`. FastAPI publishes its interactive schema at `/docs` and the OpenAPI document at `/openapi.json`.
+The service exposes `GET /health`, `POST /ingest`, `GET /documents`, and `POST /summarize`. FastAPI publishes its interactive schema at `/docs` and the OpenAPI document at `/openapi.json`.
 
 Submit paths relative to `ATLAS_DATA_DIR`:
 
@@ -23,13 +23,27 @@ Submit paths relative to `ATLAS_DATA_DIR`:
 
 Set `ATLAS_TICKETS_API_URL` before starting the service to enable REST ingestion with `"include_rest": true`. If the upstream requires authentication, set `ATLAS_API_TOKEN` as well. REST retries are bounded, and concurrent source loads are limited to five by default.
 
+For ticket summaries, configure `OPENAI_API_KEY`. `OPENAI_BASE_URL` and `OPENAI_MODEL` select an OpenAI-compatible provider and model. The default timeout is 15 seconds, the default maximum is two attempts, and the default per-request cost cap is `$0.01`. Configure `LLM_INPUT_COST_PER_MILLION` and `LLM_OUTPUT_COST_PER_MILLION` to match the provider's current pricing. Each summary request's token usage, estimated and actual cost, outcome, and request ID are stored in SQLite at `ATLAS_TELEMETRY_DB`, which defaults to `telemetry.sqlite3` inside `ATLAS_DATA_DIR`.
+
+Example summary request:
+
+```json
+{
+	"ticket_id": "T-101",
+	"subject": "Reset link expired",
+	"description": "The customer cannot sign in."
+}
+```
+
+The response contains `severity`, `category`, `entities`, and `summary`. The request ID is returned in the `X-Request-ID` header.
+
 ## Run with Docker
 
-Build the image and mount a read-only data directory at `/data`:
+Build the image and mount a data directory at `/data`. The mount must be writable because the API stores SQLite telemetry there:
 
 ```powershell
 docker build -t atlas-copilot .
-docker run --rm -p 8000:8000 -v "${PWD}/data:/data:ro" atlas-copilot
+docker run --rm -p 8000:8000 -v "${PWD}/data:/data" -e OPENAI_API_KEY atlas-copilot
 ```
 
-Check the container health endpoint at `http://localhost:8000/health`. Set `ATLAS_TICKETS_API_URL` and `ATLAS_API_TOKEN` with Docker's `-e` option when REST ingestion needs them.
+Check the container health endpoint at `http://localhost:8000/health`. Set `ATLAS_TICKETS_API_URL` and `ATLAS_API_TOKEN` with Docker's `-e` option when REST ingestion needs them. The model API key is passed from the host environment and is not stored in the image.
