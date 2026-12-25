@@ -1,10 +1,41 @@
 import asyncio
+import json
+import sqlite3
+from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 import atlas_copilot.api as api
 from atlas_copilot.api import create_app
+from atlas_copilot.summarization import ModelCompletion, Summarizer
+from atlas_copilot.telemetry import TelemetryStore
+
+
+class FakeProvider:
+    model = "test-model"
+
+    async def complete(
+        self,
+        messages: Sequence[dict[str, str]],
+        *,
+        max_output_tokens: int,
+    ) -> ModelCompletion:
+        del messages, max_output_tokens
+        return ModelCompletion(
+            json.dumps(
+                {
+                    "severity": "high",
+                    "category": "authentication",
+                    "entities": ["reset link"],
+                    "summary": "The reset link has expired.",
+                }
+            ),
+            self.model,
+            100,
+            40,
+        )
 
 
 def test_health_openapi_and_documented_routes() -> None:
@@ -71,3 +102,63 @@ def test_ingestion_concurrency_is_bounded(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert peak == 2
+
+
+def test_summarize_returns_validated_result_and_persists_telemetry(
+    tmp_path: Path,
+) -> None:
+    telemetry_path = tmp_path / "telemetry.sqlite3"
+    app = create_app(
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(telemetry_path),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/summarize",
+            json={
+                "ticket_id": "T-101",
+                "subject": "Reset link expired",
+                "description": "The customer cannot sign in.",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "severity": "high",
+        "category": "authentication",
+        "entities": ["reset link"],
+        "summary": "The reset link has expired.",
+    }
+    assert response.headers["x-request-id"]
+    with closing(sqlite3.connect(telemetry_path)) as connection:
+        row = connection.execute(
+            "SELECT model, input_tokens, output_tokens, attempts, status "
+            "FROM llm_telemetry"
+        ).fetchone()
+    assert row == ("test-model", 100, 40, 1, "succeeded")
+
+
+def test_summarize_persists_provider_failure(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    telemetry_path = tmp_path / "telemetry.sqlite3"
+    app = create_app(telemetry_path=telemetry_path)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/summarize",
+            json={
+                "ticket_id": "T-102",
+                "subject": "Cannot sign in",
+                "description": "The login service is unavailable.",
+            },
+        )
+
+    assert response.status_code == 502
+    with closing(sqlite3.connect(telemetry_path)) as connection:
+        row = connection.execute(
+            "SELECT attempts, status, error FROM llm_telemetry"
+        ).fetchone()
+    assert row[0] == 1
+    assert row[1] == "failed"
+    assert "OPENAI_API_KEY" in row[2]

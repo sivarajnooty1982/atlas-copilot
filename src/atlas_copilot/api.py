@@ -6,8 +6,9 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from atlas_copilot.errors import IngestionError
@@ -18,6 +19,17 @@ from atlas_copilot.ingest import (
     load_rest_from_environment,
     merge_corpus,
 )
+from atlas_copilot.summarization import (
+    CostLimitExceeded,
+    OpenAICompatibleProvider,
+    RequestTelemetry,
+    SummarizationError,
+    Summarizer,
+    SummarizerConfig,
+    TicketForSummary,
+    TicketSummary,
+)
+from atlas_copilot.telemetry import TelemetryStore
 
 
 class HealthResponse(BaseModel):
@@ -54,12 +66,28 @@ def create_app(
     *,
     max_concurrency: int = 5,
     data_dir: Path | None = None,
+    summarizer: Summarizer | None = None,
+    telemetry_store: TelemetryStore | None = None,
+    telemetry_path: Path | None = None,
 ) -> FastAPI:
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be at least 1")
     source_root = (
         data_dir or Path(os.environ.get("ATLAS_DATA_DIR", "/data"))
     ).resolve()
+    active_summarizer = summarizer or Summarizer(
+        OpenAICompatibleProvider.from_environment(),
+        SummarizerConfig.from_environment(),
+    )
+    active_telemetry_store = telemetry_store or TelemetryStore(
+        telemetry_path
+        or Path(
+            os.environ.get(
+                "ATLAS_TELEMETRY_DB",
+                str(source_root / "telemetry.sqlite3"),
+            )
+        )
+    )
 
     def resolve_source(path: Path) -> Path:
         resolved = (
@@ -77,6 +105,8 @@ def create_app(
         application.state.documents = {}
         application.state.documents_lock = asyncio.Lock()
         application.state.ingest_semaphore = asyncio.Semaphore(max_concurrency)
+        application.state.summarizer = active_summarizer
+        application.state.telemetry_store = active_telemetry_store
         yield
 
     app = FastAPI(
@@ -145,6 +175,43 @@ def create_app(
             offset=offset,
             limit=limit,
         )
+
+    @app.post("/summarize", response_model=TicketSummary, tags=["summarization"])
+    async def summarize(
+        payload: TicketForSummary,
+        request: Request,
+        response: Response,
+    ) -> TicketSummary:
+        service: Summarizer = request.app.state.summarizer
+        telemetry = RequestTelemetry(str(uuid4()), service.provider.model)
+        summary: TicketSummary | None = None
+        failure: SummarizationError | None = None
+        try:
+            summary = await service.summarize(payload, telemetry)
+        except CostLimitExceeded as exc:
+            failure = exc
+        except SummarizationError as exc:
+            failure = exc
+        except Exception:
+            telemetry.status = "failed"
+            telemetry.error = "unexpected summarization failure"
+            raise
+        finally:
+            if telemetry.status == "pending":
+                telemetry.status = "failed"
+                telemetry.error = "summarization request did not complete"
+            await request.app.state.telemetry_store.record(telemetry)
+
+        response.headers["X-Request-ID"] = telemetry.request_id
+        if failure is not None:
+            status_code = 429 if isinstance(failure, CostLimitExceeded) else 502
+            raise HTTPException(
+                status_code=status_code,
+                detail=str(failure),
+            ) from failure
+        if summary is None:
+            raise HTTPException(status_code=502, detail="summary was not produced")
+        return summary
 
     return app
 
