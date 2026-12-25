@@ -8,3 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Web client
+web/node_modules/
+web/dist/
+web/coverage/
