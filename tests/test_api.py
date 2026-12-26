@@ -162,6 +162,35 @@ def test_chat_stream_emits_status_tokens_and_done(tmp_path: Path) -> None:
     assert "event: done" in response.text
 
 
+def test_ask_returns_citations_and_handles_missing_corpus_answer(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "setup.md").write_text(
+        "# Password reset\n\nReset links expire after 15 minutes.",
+        encoding="utf-8",
+    )
+    app = create_app(
+        data_dir=data_dir,
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(tmp_path / "telemetry.sqlite3"),
+    )
+
+    with TestClient(app) as client:
+        ingested = client.post("/ingest", json={"markdown_paths": ["setup.md"]})
+        cited = client.post("/ask", json={"question": "How long do reset links last?"})
+        missing = client.post("/ask", json={"question": "What is the payroll policy?"})
+
+    assert ingested.status_code == 200
+    assert cited.status_code == 200
+    assert cited.json()["citations"][0]["title"] == "Password reset"
+    assert "[1]" in cited.json()["answer"]
+    assert missing.status_code == 200
+    assert missing.json()["citations"] == []
+    assert "could not find an answer" in missing.json()["answer"]
+
+
 def test_summarize_persists_provider_failure(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "")
     telemetry_path = tmp_path / "telemetry.sqlite3"

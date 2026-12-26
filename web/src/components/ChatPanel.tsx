@@ -42,6 +42,19 @@ export function ChatPanel({ chat }: ChatPanelProps) {
               className={message.status === "sending" ? "message-sending" : ""}
             >
               {message.content}
+              {message.sources && message.sources.length > 0 && (
+                <div className="chat-sources" aria-label="Answer sources">
+                  {message.sources.map((source) => (
+                    <a
+                      href={`/documents?source=${encodeURIComponent(source.source)}`}
+                      key={source.index}
+                      title={source.excerpt}
+                    >
+                      [{source.index}] {source.title}
+                    </a>
+                  ))}
+                </div>
+              )}
             </MessageBubble>
           ))
         )}

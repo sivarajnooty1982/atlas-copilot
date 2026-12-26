@@ -990,6 +990,21 @@ p {
   opacity: 0.72;
 }
 
+.chat-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chat-sources a {
+  color: #47765a;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
 .chat-error {
   display: flex;
   align-items: center;
