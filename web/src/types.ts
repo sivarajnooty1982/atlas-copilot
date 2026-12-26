@@ -16,9 +16,17 @@ export interface SummaryRecord extends TicketSummary {
 
 export type ChatRole = "user" | "assistant";
 
+export interface ChatSource {
+  index: number;
+  title: string;
+  source: string;
+  excerpt: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
   status: "sending" | "sent" | "error";
+  sources?: ChatSource[];
 }

@@ -22,6 +22,7 @@ from atlas_copilot.ingest import (
     load_rest_from_environment,
     merge_corpus,
 )
+from atlas_copilot.rag import AskRequest, AskResponse, answer_question
 from atlas_copilot.summarization import (
     CostLimitExceeded,
     OpenAICompatibleProvider,
@@ -228,6 +229,11 @@ def create_app(
         if summary is None:
             raise HTTPException(status_code=502, detail="summary was not produced")
         return summary
+
+    @app.post("/ask", response_model=AskResponse, tags=["chat"])
+    async def ask(payload: AskRequest, request: Request) -> AskResponse:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        return answer_question(payload.question, documents)
 
     @app.post("/chat/stream", tags=["chat"])
     async def chat_stream(

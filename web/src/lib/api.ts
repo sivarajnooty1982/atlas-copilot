@@ -11,6 +11,30 @@ export interface SummarizeTicketResponse {
   requestId: string | null;
 }
 
+export interface ChatSource {
+  index: number;
+  title: string;
+  source: string;
+  excerpt: string;
+}
+
+export interface AskResponse {
+  answer: string;
+  citations: ChatSource[];
+}
+
+export async function askAtlas(question: string): Promise<AskResponse> {
+  const response = await fetch("/api/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  if (!response.ok) {
+    throw new Error(`Knowledge request failed (${response.status})`);
+  }
+  return (await response.json()) as AskResponse;
+}
+
 interface ApiErrorBody {
   detail?: unknown;
 }
