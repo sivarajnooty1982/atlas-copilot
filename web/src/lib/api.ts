@@ -15,6 +15,83 @@ interface ApiErrorBody {
   detail?: unknown;
 }
 
+export type ChatStreamEvent =
+  | { type: "status"; status: "thinking" | "streaming" }
+  | { type: "token"; token: string }
+  | { type: "done"; summary: TicketSummary; requestId: string }
+  | { type: "error"; status: number; detail: string };
+
+export async function streamChat(
+  ticket: SummarizeTicketRequest,
+  onEvent: (event: ChatStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch("/api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(ticket),
+    signal,
+  });
+
+  if (!response.ok) {
+    let detail = `Chat request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as ApiErrorBody;
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // Keep the status-based message when the server did not return JSON.
+    }
+    throw new Error(detail);
+  }
+
+  if (!response.body) throw new Error("The chat stream is unavailable.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      let eventType = "message";
+      let data = "";
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) eventType = line.slice(6).trim();
+        if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (!data) {
+        boundary = buffer.indexOf("\n\n");
+        continue;
+      }
+      const payload = JSON.parse(data) as Record<string, unknown>;
+      if (eventType === "status") {
+        onEvent({ type: "status", status: payload.status as "thinking" | "streaming" });
+      } else if (eventType === "token") {
+        onEvent({ type: "token", token: String(payload.token ?? "") });
+      } else if (eventType === "done") {
+        onEvent({
+          type: "done",
+          summary: payload.summary as TicketSummary,
+          requestId: String(payload.requestId ?? ""),
+        });
+      } else if (eventType === "error") {
+        onEvent({
+          type: "error",
+          status: Number(payload.status ?? 500),
+          detail: String(payload.detail ?? "The chat stream failed"),
+        });
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+}
+
 export async function summarizeTicket(
   ticket: SummarizeTicketRequest,
 ): Promise<SummarizeTicketResponse> {

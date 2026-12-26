@@ -958,6 +958,7 @@ p {
   font-weight: 600;
 }
 
+.chat-status,
 .chat-loading {
   display: inline-flex;
   align-items: center;

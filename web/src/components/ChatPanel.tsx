@@ -19,8 +19,14 @@ export function ChatPanel({ chat }: ChatPanelProps) {
         {chat.isLoading && (
           <span className="chat-loading" role="status">
             <LoaderCircle aria-hidden="true" className="spin" size={14} />
-            Sending
+            {chat.status === "streaming" ? "Streaming" : "Thinking"}
           </span>
+        )}
+        {!chat.isLoading && chat.status === "sent" && (
+          <span className="chat-status" role="status">Complete</span>
+        )}
+        {!chat.isLoading && chat.status === "stopped" && (
+          <span className="chat-status" role="status">Stopped</span>
         )}
       </div>
 
@@ -45,6 +51,7 @@ export function ChatPanel({ chat }: ChatPanelProps) {
         <div className="chat-error" role="alert">
           <span>{chat.error}</span>
           <button type="button" onClick={chat.clearError}>Dismiss</button>
+          <button type="button" onClick={chat.retry}>Retry</button>
         </div>
       )}
 
@@ -57,14 +64,25 @@ export function ChatPanel({ chat }: ChatPanelProps) {
           placeholder="Ask Atlas..."
           disabled={chat.isLoading}
         />
-        <Button
-          aria-label="Send message"
-          disabled={chat.isLoading || !chat.input.trim()}
-          icon={<Send aria-hidden="true" size={16} />}
-          type="submit"
-        >
-          Send
-        </Button>
+        {chat.isLoading ? (
+          <Button
+            aria-label="Stop response"
+            onClick={chat.stop}
+            variant="danger"
+            type="button"
+          >
+            Stop
+          </Button>
+        ) : (
+          <Button
+            aria-label="Send message"
+            disabled={!chat.input.trim()}
+            icon={<Send aria-hidden="true" size={16} />}
+            type="submit"
+          >
+            Send
+          </Button>
+        )}
       </form>
     </section>
   );
