@@ -191,6 +191,33 @@ def test_ask_returns_citations_and_handles_missing_corpus_answer(
     assert "could not find an answer" in missing.json()["answer"]
 
 
+def test_ask_respects_allowed_sources(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "security.md").write_text(
+        "# Password reset\n\nReset links expire after 15 minutes.",
+        encoding="utf-8",
+    )
+    app = create_app(
+        data_dir=data_dir,
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(tmp_path / "telemetry.sqlite3"),
+    )
+
+    with TestClient(app) as client:
+        client.post("/ingest", json={"markdown_paths": ["security.md"]})
+        response = client.post(
+            "/ask",
+            json={
+                "question": "How long do reset links last?",
+                "allowed_sources": ["wiki/payroll"],
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["citations"] == []
+
+
 def test_summarize_persists_provider_failure(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "")
     telemetry_path = tmp_path / "telemetry.sqlite3"
