@@ -1,0 +1,71 @@
+import { LoaderCircle, Send } from "lucide-react";
+
+import type { useChat } from "../hooks/useChat";
+import { Button } from "./Button";
+import { MessageBubble } from "./MessageBubble";
+
+interface ChatPanelProps {
+  chat: ReturnType<typeof useChat>;
+}
+
+export function ChatPanel({ chat }: ChatPanelProps) {
+  return (
+    <section className="chat-panel" aria-label="Atlas chat">
+      <div className="chat-heading">
+        <div>
+          <p className="eyebrow">ATLAS COPILOT</p>
+          <h2>Chat</h2>
+        </div>
+        {chat.isLoading && (
+          <span className="chat-loading" role="status">
+            <LoaderCircle aria-hidden="true" className="spin" size={14} />
+            Sending
+          </span>
+        )}
+      </div>
+
+      <div className="chat-messages" aria-live="polite">
+        {chat.messages.length === 0 ? (
+          <p className="chat-empty">Ask Atlas about a ticket or support pattern.</p>
+        ) : (
+          chat.messages.map((message) => (
+            <MessageBubble
+              author={message.role === "assistant" ? "copilot" : "agent"}
+              label={message.role === "assistant" ? "ATLAS" : "YOU"}
+              key={message.id}
+              className={message.status === "sending" ? "message-sending" : ""}
+            >
+              {message.content}
+            </MessageBubble>
+          ))
+        )}
+      </div>
+
+      {chat.error && (
+        <div className="chat-error" role="alert">
+          <span>{chat.error}</span>
+          <button type="button" onClick={chat.clearError}>Dismiss</button>
+        </div>
+      )}
+
+      <form className="chat-form" onSubmit={chat.submit}>
+        <label className="sr-only" htmlFor="chat-input">Message</label>
+        <input
+          id="chat-input"
+          value={chat.input}
+          onChange={(event) => chat.setInput(event.target.value)}
+          placeholder="Ask Atlas..."
+          disabled={chat.isLoading}
+        />
+        <Button
+          aria-label="Send message"
+          disabled={chat.isLoading || !chat.input.trim()}
+          icon={<Send aria-hidden="true" size={16} />}
+          type="submit"
+        >
+          Send
+        </Button>
+      </form>
+    </section>
+  );
+}

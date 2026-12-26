@@ -13,3 +13,12 @@ export interface SummaryRecord extends TicketSummary {
   requestId: string | null;
   createdAt: Date;
 }
+
+export type ChatRole = "user" | "assistant";
+
+export interface ChatMessage {
+  id: string;
+  role: ChatRole;
+  content: string;
+  status: "sending" | "sent" | "error";
+}

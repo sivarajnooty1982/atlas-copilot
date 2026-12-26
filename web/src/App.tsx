@@ -20,10 +20,12 @@ import {
 } from "lucide-react";
 
 import { summarizeTicket } from "./lib/api";
+import { useChat } from "./hooks/useChat";
 import type { Severity, SummaryRecord } from "./types";
 import {
   Badge,
   Button,
+  ChatPanel,
   Card,
   EmptyState,
   MessageBubble,
@@ -67,6 +69,7 @@ function App() {
   const [ticket, setTicket] = useState(emptyTicket);
   const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<ToastMessage>(null);
+  const chat = useChat();
 
   const query = searchQuery.trim().toLowerCase();
   const filteredSummaries = query
@@ -429,6 +432,8 @@ function App() {
                   )}
                 </Card>
               </section>
+
+              {activePage === "overview" && <ChatPanel chat={chat} />}
 
               <section aria-label="Service information" className="service-strip">
                 <div className="service-strip-label">

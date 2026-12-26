@@ -1,3 +1,4 @@
+export { ChatPanel } from "./ChatPanel";
 export { Badge } from "./Badge";
 export type { BadgeProps, BadgeTone } from "./Badge";
 export { Button } from "./Button";
