@@ -105,7 +105,9 @@ export function useChat(sender: ChatSender = defaultSender) {
             ? current.map((message) =>
                 message.id === optimisticId
                   ? { ...message, status: "sent" as const }
-                  : message,
+                  : message.id === assistantId
+                    ? { ...message, status: "error" as const }
+                    : message,
               )
             : current.filter((message) => message.id !== optimisticId);
         });
