@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { summarizeTicket } from "./lib/api";
+import { streamChat, summarizeTicket } from "./lib/api";
 import { useChat } from "./hooks/useChat";
 import type { Severity, SummaryRecord } from "./types";
 import {
@@ -69,7 +69,16 @@ function App() {
   const [ticket, setTicket] = useState(emptyTicket);
   const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<ToastMessage>(null);
-  const chat = useChat();
+  const chat = useChat(async (content, onToken, onStatus, signal) => {
+    await streamChat(
+      { ticket_id: `chat-${Date.now()}`, subject: "Chat question", description: content },
+      (event) => {
+        if (event.type === "status") onStatus?.(event.status);
+        if (event.type === "token") onToken?.(event.token);
+      },
+      signal,
+    );
+  });
 
   const query = searchQuery.trim().toLowerCase();
   const filteredSummaries = query

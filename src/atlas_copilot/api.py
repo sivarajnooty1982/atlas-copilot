@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -9,6 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from atlas_copilot.errors import IngestionError
@@ -116,6 +119,19 @@ def create_app(
         lifespan=lifespan,
     )
 
+    allowed_origins = [
+        origin.strip()
+        for origin in os.getenv("ATLAS_CORS_ORIGINS", "http://localhost:5173").split(",")
+        if origin.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.get("/health", response_model=HealthResponse, tags=["health"])
     async def health() -> HealthResponse:
         return HealthResponse()
@@ -212,6 +228,60 @@ def create_app(
         if summary is None:
             raise HTTPException(status_code=502, detail="summary was not produced")
         return summary
+
+    @app.post("/chat/stream", tags=["chat"])
+    async def chat_stream(
+        payload: TicketForSummary,
+        request: Request,
+    ) -> StreamingResponse:
+        async def events() -> AsyncIterator[str]:
+            service: Summarizer = request.app.state.summarizer
+            telemetry = RequestTelemetry(str(uuid4()), service.provider.model)
+            try:
+                yield "event: status\ndata: {\"status\":\"thinking\"}\n\n"
+                summary = await service.summarize(payload, telemetry)
+
+                if await request.is_disconnected():
+                    return
+
+                yield "event: status\ndata: {\"status\":\"streaming\"}\n\n"
+                words = summary.summary.split()
+                for index, word in enumerate(words):
+                    if await request.is_disconnected():
+                        return
+                    token = word if index == 0 else f" {word}"
+                    yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+                    await asyncio.sleep(0.035)
+
+                if await request.is_disconnected():
+                    return
+                done_payload = {
+                    "summary": summary.model_dump(),
+                    "requestId": telemetry.request_id,
+                }
+                yield f"event: done\ndata: {json.dumps(done_payload)}\n\n"
+            except (CostLimitExceeded, SummarizationError) as exc:
+                status_code = 429 if isinstance(exc, CostLimitExceeded) else 502
+                error_payload = {"status": status_code, "detail": str(exc)}
+                yield f"event: error\ndata: {json.dumps(error_payload)}\n\n"
+            except Exception:
+                error_payload = {
+                    "status": 500,
+                    "detail": "The chat stream failed",
+                }
+                yield f"event: error\ndata: {json.dumps(error_payload)}\n\n"
+
+            finally:
+                if telemetry.status == "pending":
+                    telemetry.status = "failed"
+                    telemetry.error = "chat stream did not complete"
+                await request.app.state.telemetry_store.record(telemetry)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     return app
 

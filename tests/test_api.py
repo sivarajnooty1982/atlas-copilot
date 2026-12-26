@@ -139,6 +139,29 @@ def test_summarize_returns_validated_result_and_persists_telemetry(
     assert row == ("test-model", 100, 40, 1, "succeeded")
 
 
+def test_chat_stream_emits_status_tokens_and_done(tmp_path: Path) -> None:
+    app = create_app(
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(tmp_path / "telemetry.sqlite3"),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/chat/stream",
+            json={
+                "ticket_id": "T-103",
+                "subject": "Reset link expired",
+                "description": "The customer cannot sign in.",
+            },
+        )
+
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert "event: status" in response.text
+    assert "event: token" in response.text
+    assert "event: done" in response.text
+
+
 def test_summarize_persists_provider_failure(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "")
     telemetry_path = tmp_path / "telemetry.sqlite3"
