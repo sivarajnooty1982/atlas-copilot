@@ -11,6 +11,8 @@ from typing import Literal, Protocol, cast
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from atlas_copilot.prompts import PromptLibrary, get_prompt_library
+
 
 class SummarizationError(Exception):
     """A model response could not be safely returned to the caller."""
@@ -228,6 +230,8 @@ class SummarizerConfig:
 class RequestTelemetry:
     request_id: str
     model: str
+    prompt_name: str = ""
+    prompt_version: str = ""
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -241,20 +245,16 @@ class RequestTelemetry:
 
 
 class Summarizer:
-    _SYSTEM_PROMPT = (
-        "Summarize the support ticket. Return only a JSON object with exactly these "
-        "fields: severity (low, medium, high, or critical), category (short string), "
-        "entities (array of strings), and summary (concise string). "
-        "Do not invent facts."
-    )
-
     def __init__(
         self,
         provider: LLMProvider,
         config: SummarizerConfig | None = None,
+        prompt_library: PromptLibrary | None = None,
     ) -> None:
         self.provider = provider
         self.config = config or SummarizerConfig()
+        self.prompt_library = prompt_library or get_prompt_library()
+        self.prompt = self.prompt_library.get("ticket-summary")
 
     def _estimate_max_cost(self, messages: Sequence[dict[str, str]]) -> float:
         prompt_bytes = sum(
@@ -276,9 +276,11 @@ class Summarizer:
         telemetry: RequestTelemetry,
     ) -> TicketSummary:
         telemetry.model = self.provider.model
+        telemetry.prompt_name = self.prompt.name
+        telemetry.prompt_version = self.prompt.version
         ticket_json = json.dumps(ticket.model_dump(), ensure_ascii=True)
         messages = [
-            {"role": "system", "content": self._SYSTEM_PROMPT},
+            {"role": "system", "content": self.prompt.system},
             {"role": "user", "content": ticket_json},
         ]
         telemetry.estimated_cost_usd = self._estimate_max_cost(messages)
@@ -323,10 +325,7 @@ class Summarizer:
                         {"role": "assistant", "content": completion.content},
                         {
                             "role": "user",
-                            "content": (
-                                "Correct the previous response to match the required "
-                                "JSON schema exactly. Return JSON only."
-                            ),
+                            "content": self.prompt.retry,
                         },
                     ]
                 )
