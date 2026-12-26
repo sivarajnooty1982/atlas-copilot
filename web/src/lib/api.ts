@@ -49,6 +49,7 @@ export async function streamChat(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let completed = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -75,20 +76,27 @@ export async function streamChat(
       } else if (eventType === "token") {
         onEvent({ type: "token", token: String(payload.token ?? "") });
       } else if (eventType === "done") {
+        completed = true;
         onEvent({
           type: "done",
           summary: payload.summary as TicketSummary,
           requestId: String(payload.requestId ?? ""),
         });
       } else if (eventType === "error") {
+        const detail = String(payload.detail ?? "The chat stream failed");
         onEvent({
           type: "error",
           status: Number(payload.status ?? 500),
-          detail: String(payload.detail ?? "The chat stream failed"),
+          detail,
         });
+        throw new Error(detail);
       }
       boundary = buffer.indexOf("\n\n");
     }
+  }
+
+  if (!completed) {
+    throw new Error("The chat stream ended before the response completed.");
   }
 }
 
