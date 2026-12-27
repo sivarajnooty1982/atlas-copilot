@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 
-import { streamAtlasAsk, summarizeTicket } from "./lib/api";
+import { streamAgent, summarizeTicket } from "./lib/api";
 import { useChat } from "./hooks/useChat";
 import type { Severity, SummaryRecord } from "./types";
 import {
@@ -69,12 +69,12 @@ function App() {
   const [ticket, setTicket] = useState(emptyTicket);
   const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<ToastMessage>(null);
-  const chat = useChat(async (content, onToken, onStatus, onSources, signal) => {
-    await streamAtlasAsk(
+  const chat = useChat(async (content, onToken, onStatus, _onSources, onTrace, signal) => {
+    await streamAgent(
       content,
       (event) => {
         if (event.type === "status") onStatus?.(event.status);
-        if (event.type === "sources") onSources?.(event.sources);
+        if (event.type === "trace") onTrace?.(event.trace);
         if (event.type === "token") onToken?.(event.token);
       },
       "web-chat",

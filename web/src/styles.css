@@ -990,6 +990,40 @@ p {
   opacity: 0.72;
 }
 
+.agent-trace {
+  margin-top: 10px;
+  border-top: 1px solid #e4eae5;
+  padding-top: 8px;
+}
+
+.agent-trace summary {
+  cursor: pointer;
+  color: #47765a;
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.agent-trace ol {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-trace li {
+  display: grid;
+  gap: 4px;
+  border-left: 2px solid #91aa9a;
+  padding-left: 8px;
+  font-size: 10px;
+}
+
+.agent-trace code,
+.agent-trace small {
+  font-family: var(--font-mono);
+}
+
 .chat-sources {
   display: flex;
   flex-wrap: wrap;

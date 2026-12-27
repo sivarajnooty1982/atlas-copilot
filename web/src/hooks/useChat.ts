@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import type { ChatMessage, ChatSource } from "../types";
+import type { AgentTraceStep, ChatMessage, ChatSource } from "../types";
 
 export type ChatStreamStatus = "thinking" | "streaming" | "stopped" | "sent";
 export type ChatSender = (
@@ -8,6 +8,7 @@ export type ChatSender = (
   onToken?: (token: string) => void,
   onStatus?: (status: ChatStreamStatus) => void,
   onSources?: (sources: ChatSource[]) => void,
+  onTrace?: (trace: AgentTraceStep) => void,
   signal?: AbortSignal,
 ) => Promise<string | void>;
 
@@ -88,6 +89,29 @@ export function useChat(sender: ChatSender = defaultSender) {
             return [
               ...current,
               { id: assistantId, role: "assistant", content: "", status: "sending", sources },
+            ];
+          });
+        },
+        (trace) => {
+          if (!mountedRef.current) return;
+          setMessages((current) => {
+            const existing = current.find((message) => message.id === assistantId);
+            if (existing) {
+              return current.map((message) =>
+                message.id === assistantId
+                  ? { ...message, traces: [...(message.traces ?? []), trace] }
+                  : message,
+              );
+            }
+            return [
+              ...current,
+              {
+                id: assistantId,
+                role: "assistant",
+                content: "",
+                status: "sending",
+                traces: [trace],
+              },
             ];
           });
         },

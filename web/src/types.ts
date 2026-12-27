@@ -23,10 +23,20 @@ export interface ChatSource {
   excerpt: string;
 }
 
+export interface AgentTraceStep {
+  step: number;
+  thought: string;
+  action: string;
+  action_input: string;
+  observation: string;
+  estimated_cost: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
   status: "sending" | "sent" | "error";
   sources?: ChatSource[];
+  traces?: AgentTraceStep[];
 }
