@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -17,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from atlas_copilot.agent import AgentRequest, BoundedReActAgent
 from atlas_copilot.errors import IngestionError
+from atlas_copilot.evaluation import evaluate_trajectories
+from atlas_copilot.guardrails import Guardrails
 from atlas_copilot.ingest import (
     CorpusRecord,
     load_csv_tickets,
@@ -27,6 +30,7 @@ from atlas_copilot.ingest import (
 from atlas_copilot.langchain_rag import ConversationMemory, LangChainAtlasRag
 from atlas_copilot.langgraph_agent import LangGraphAgent
 from atlas_copilot.multiagent import SupervisorTeam
+from atlas_copilot.observability import AgentObservation, ObservabilityStore
 from atlas_copilot.rag import AskRequest, AskResponse
 from atlas_copilot.summarization import (
     CostLimitExceeded,
@@ -62,6 +66,10 @@ class IngestRequest(BaseModel):
 class IngestResponse(BaseModel):
     ingested: int
     total_documents: int
+
+
+class GuardrailRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20_000)
 
 
 class TeamApprovalRequest(BaseModel):
@@ -122,6 +130,8 @@ def create_app(
         application.state.conversation_memory = ConversationMemory()
         application.state.agent_checkpointer = InMemorySaver()
         application.state.multiagent_checkpointer = InMemorySaver()
+        application.state.guardrails = Guardrails()
+        application.state.observability = ObservabilityStore()
         application.state.summarizer = active_summarizer
         application.state.telemetry_store = active_telemetry_store
         yield
@@ -151,6 +161,51 @@ def create_app(
     @app.get("/health", response_model=HealthResponse, tags=["health"])
     async def health() -> HealthResponse:
         return HealthResponse()
+
+    @app.get("/metrics", tags=["observability"])
+    async def metrics(request: Request) -> dict[str, object]:
+        store: ObservabilityStore = request.app.state.observability
+        telemetry_store: TelemetryStore = request.app.state.telemetry_store
+        records = await telemetry_store.list_records()
+        model_cost = round(sum(record.cost_usd for record in records), 6)
+        model_tokens = sum(
+            record.input_tokens + record.output_tokens for record in records
+        )
+        return {
+            "agent": store.summary(),
+            "model": {
+                "requests": len(records),
+                "input_output_tokens": model_tokens,
+                "cost_usd": model_cost,
+            },
+        }
+
+    @app.get("/evaluations", tags=["observability"])
+    async def evaluations(request: Request) -> dict[str, object]:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        summary = evaluate_trajectories(documents)
+        return {
+            "total": summary.total,
+            "passed": summary.passed,
+            "failed": summary.failed,
+            "pass_rate": summary.pass_rate,
+            "average_steps": summary.average_steps,
+            "average_cost": summary.average_cost,
+        }
+
+    @app.post("/guardrails/check", tags=["guardrails"])
+    async def guardrails_check(
+        payload: GuardrailRequest,
+        request: Request,
+    ) -> dict[str, object]:
+        guardrails: Guardrails = request.app.state.guardrails
+        result = guardrails.apply_input(payload.text)
+        return {
+            "text": result.text,
+            "blocked": result.blocked,
+            "pii_redacted": result.pii_redacted,
+            "reasons": list(result.reasons),
+        }
 
     @app.post("/ingest", response_model=IngestResponse, tags=["ingestion"])
     async def ingest(
@@ -247,6 +302,13 @@ def create_app(
 
     @app.post("/ask", response_model=AskResponse, tags=["chat"])
     async def ask(payload: AskRequest, request: Request) -> AskResponse:
+        guardrails: Guardrails = request.app.state.guardrails
+        input_guardrail = guardrails.apply_input(payload.question)
+        if input_guardrail.blocked:
+            raise HTTPException(
+                status_code=422,
+                detail="Prompt-injection guardrail blocked the request",
+            )
         documents: dict[str, CorpusRecord] = request.app.state.documents
         memory: ConversationMemory = request.app.state.conversation_memory
         chain = LangChainAtlasRag(
@@ -254,10 +316,22 @@ def create_app(
             memory=memory,
             allowed_sources=payload.allowed_sources,
         )
-        return chain.answer(payload.question, payload.session_id)
+        response = chain.answer(input_guardrail.text, payload.session_id)
+        output_guardrail = guardrails.apply_output(response.answer)
+        return AskResponse(
+            answer=output_guardrail.text,
+            citations=response.citations,
+        )
 
     @app.post("/ask/stream", tags=["chat"])
     async def ask_stream(payload: AskRequest, request: Request) -> StreamingResponse:
+        guardrails: Guardrails = request.app.state.guardrails
+        input_guardrail = guardrails.apply_input(payload.question)
+        if input_guardrail.blocked:
+            raise HTTPException(
+                status_code=422,
+                detail="Prompt-injection guardrail blocked the request",
+            )
         documents: dict[str, CorpusRecord] = request.app.state.documents
         memory: ConversationMemory = request.app.state.conversation_memory
         chain = LangChainAtlasRag(
@@ -268,7 +342,7 @@ def create_app(
 
         async def events() -> AsyncIterator[str]:
             yield 'event: status\ndata: {"status":"thinking"}\n\n'
-            response = chain.answer(payload.question, payload.session_id)
+            response = chain.answer(input_guardrail.text, payload.session_id)
             if await request.is_disconnected():
                 return
 
@@ -281,7 +355,8 @@ def create_app(
                 + "\n\n"
             )
             yield 'event: status\ndata: {"status":"streaming"}\n\n'
-            words = response.answer.split()
+            output_guardrail = guardrails.apply_output(response.answer)
+            words = output_guardrail.text.split()
             for index, word in enumerate(words):
                 if await request.is_disconnected():
                     return
@@ -383,6 +458,7 @@ def create_app(
 
         async def events() -> AsyncIterator[str]:
             yield 'event: status\ndata: {"status":"thinking"}\n\n'
+            started = perf_counter()
             async for update in agent.astream(
                 payload.question,
                 payload.session_id,
@@ -419,6 +495,17 @@ def create_app(
                         )
 
             state = agent.get_state(payload.session_id)
+            elapsed_ms = (perf_counter() - started) * 1000
+            observation_store: ObservabilityStore = request.app.state.observability
+            answer = str(state.get("answer", ""))
+            observation_store.record(
+                AgentObservation(
+                    latency_ms=elapsed_ms,
+                    token_estimate=max(1, len(answer.split())),
+                    cost_usd=float(state.get("estimated_cost", 0.0)),
+                    status=str(state.get("status", "completed")),
+                )
+            )
             yield 'event: status\ndata: {"status":"streaming"}\n\n'
             for index, word in enumerate(state["answer"].split()):
                 if await request.is_disconnected():
