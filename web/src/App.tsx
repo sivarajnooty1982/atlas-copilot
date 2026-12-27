@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Activity,
   ArrowDownRight,
@@ -74,8 +74,29 @@ function App() {
   const [ticket, setTicket] = useState(emptyTicket);
   const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<ToastMessage>(null);
+  const [agentMetrics, setAgentMetrics] = useState<Record<string, number>>({});
+  const [evaluationMetrics, setEvaluationMetrics] = useState<Record<string, number>>({});
   const [teamApproval, setTeamApproval] =
     useState<TeamApprovalRequest | null>(null);
+  useEffect(() => {
+    Promise.all([fetch("/api/metrics"), fetch("/api/evaluations")])
+      .then(async ([metricsResponse, evaluationResponse]) => {
+        if (metricsResponse.ok) {
+          const payload = await metricsResponse.json();
+          setAgentMetrics(
+            (payload?.agent as Record<string, number> | undefined) ?? {},
+          );
+        }
+        if (evaluationResponse.ok) {
+          const payload = await evaluationResponse.json();
+          setEvaluationMetrics(
+            (payload as Record<string, number> | undefined) ?? {},
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
   const chat = useChat(async (
     content,
     onToken,
@@ -361,6 +382,44 @@ function App() {
                       {summaries[0] ? "Complete" : "Ready"}
                     </strong>
                     <span className="status-indicator" />
+                  </div>
+                </Card>
+                <Card className="metric-card">
+                  <div className="metric-topline">
+                    <span className="metric-icon metric-icon-green">
+                      <Activity aria-hidden="true" size={17} />
+                    </span>
+                    <span className="metric-context">OBSERVABILITY</span>
+                  </div>
+                  <p className="metric-label">Agent p95 / cost</p>
+                  <div className="metric-value-row">
+                    <strong className="metric-value">
+                      {agentMetrics.latency_ms_p95
+                        ? `${agentMetrics.latency_ms_p95.toFixed(0)}ms`
+                        : "--"}
+                    </strong>
+                    <span className="metric-note">
+                      ${(agentMetrics.cost_usd_total ?? 0).toFixed(4)}
+                    </span>
+                  </div>
+                </Card>
+                <Card className="metric-card">
+                  <div className="metric-topline">
+                    <span className="metric-icon metric-icon-coral">
+                      <Gauge aria-hidden="true" size={17} />
+                    </span>
+                    <span className="metric-context">CI QUALITY</span>
+                  </div>
+                  <p className="metric-label">Trajectory pass rate</p>
+                  <div className="metric-value-row">
+                    <strong className="metric-value">
+                      {evaluationMetrics.pass_rate
+                        ? `${Math.round(evaluationMetrics.pass_rate * 100)}%`
+                        : "--"}
+                    </strong>
+                    <span className="metric-note">
+                      {evaluationMetrics.passed ?? 0}/{evaluationMetrics.total ?? 0}
+                    </span>
                   </div>
                 </Card>
               </section>

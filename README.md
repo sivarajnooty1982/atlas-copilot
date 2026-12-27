@@ -27,6 +27,10 @@ uv run python scripts/atlas_mcp_server.py
 
 Set `ATLAS_MCP_TOKEN` to require bearer-token authentication. `knowledge_search` requires `knowledge.read`; `ticket_lookup` requires `tickets.read`. External-write tools are intentionally not exposed. MCP tool output is sanitized before specialist state receives it, blocking instruction override, hidden-system prompt, secret/credential, and tool-injection patterns.
 
+The Day 18 regression layer provides `GET /metrics`, `GET /evaluations`, and `POST /guardrails/check`. `/metrics` reports agent latency, token estimates and cost; `/evaluations` runs the 30-case trajectory suite. `/guardrails/check` validates input, redacts PII, blocks prompt injection, and reports its decisions. `/ask` and `/ask/stream` apply the same input/output guardrails.
+
+The GitHub Actions workflow `.github/workflows/day18-regression.yml` runs API tests, the 30-case agent quality gate, React tests, and the production build. A trajectory pass rate below 85% blocks the merge.
+
 Agent v3 uses a supervisor-led team graph. `POST /agent/v3/stream` routes the request to the Researcher, Resolver, or Writer specialist and streams specialist events. Consequential external writes pause at `POST /agent/v3/stream` with an approval payload; `POST /agent/v3/approval` resumes the exact thread with approval or denial. `GET /agent/v3/status/{session_id}` returns the paused state. Approved writes are recorded in the checkpointed state; denied writes perform no external action.
 
 Submit paths relative to `ATLAS_DATA_DIR`:

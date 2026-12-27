@@ -1,0 +1,38 @@
+name: Atlas Agent Regression Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main, day-03-ingestion]
+
+jobs:
+  api-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+      - name: Install API dependencies
+        run: uv sync --locked
+      - name: Run API tests
+        run: uv run pytest -q
+      - name: Run agent trajectory gate
+        run: uv run python scripts/agent_evaluation.py
+
+  client-regression:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install client dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Run client tests
+        run: npm run test -- --run
+      - name: Build client
+        run: npm run build
