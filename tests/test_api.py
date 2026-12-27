@@ -139,6 +139,47 @@ def test_summarize_returns_validated_result_and_persists_telemetry(
     assert row == ("test-model", 100, 40, 1, "succeeded")
 
 
+def test_agent_v3_approval_and_deny(tmp_path: Path) -> None:
+    app = create_app(
+        data_dir=tmp_path,
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(tmp_path / "telemetry.sqlite3"),
+    )
+
+    with TestClient(app) as client:
+        approved_stream = client.post(
+            "/agent/v3/stream",
+            json={
+                "question": "Send an update to support operations",
+                "session_id": "approved-v3",
+            },
+        )
+        approved = client.post(
+            "/agent/v3/approval",
+            json={"session_id": "approved-v3", "approved": True},
+        )
+
+        denied_stream = client.post(
+            "/agent/v3/stream",
+            json={"question": "Publish a support change", "session_id": "denied-v3"},
+        )
+        denied = client.post(
+            "/agent/v3/approval",
+            json={"session_id": "denied-v3", "approved": False},
+        )
+
+    assert approved_stream.status_code == 200
+    assert "event: approval" in approved_stream.text
+    assert "awaiting_approval" in approved_stream.text
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "completed"
+    assert len(approved.json()["external_writes"]) == 1
+    assert denied_stream.status_code == 200
+    assert denied.status_code == 200
+    assert denied.json()["status"] == "denied"
+    assert denied.json()["external_writes"] == []
+
+
 def test_agent_v2_stream_and_resume(tmp_path: Path) -> None:
     app = create_app(
         data_dir=tmp_path,

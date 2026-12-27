@@ -1,4 +1,8 @@
-import type { AgentTraceStep, TicketSummary } from "../types";
+import type {
+  AgentTraceStep,
+  TeamApprovalRequest,
+  TicketSummary,
+} from "../types";
 
 export interface SummarizeTicketRequest {
   ticket_id: string;
@@ -33,6 +37,73 @@ export async function askAtlas(question: string): Promise<AskResponse> {
     throw new Error(`Knowledge request failed (${response.status})`);
   }
   return (await response.json()) as AskResponse;
+}
+
+export async function streamTeam(
+  question: string,
+  onEvent: (event:
+    | { type: "status"; status: "thinking" | "streaming" }
+    | { type: "approval"; approval: TeamApprovalRequest }
+    | { type: "team"; detail: Record<string, unknown> }
+    | { type: "token"; token: string }) => void,
+  sessionId = "web-chat",
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch("/api/agent/v3/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ question, session_id: sessionId }),
+    signal,
+  });
+  if (!response.ok) throw new Error(`Team request failed (${response.status})`);
+  if (!response.body) throw new Error("The team stream is unavailable.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      let eventType = "message";
+      let data = "";
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) eventType = line.slice(6).trim();
+        if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (data) {
+        const payload = JSON.parse(data) as Record<string, unknown>;
+        if (eventType === "status") {
+          onEvent({ type: "status", status: payload.status as "thinking" | "streaming" });
+        } else if (eventType === "approval") {
+          onEvent({ type: "approval", approval: payload as unknown as TeamApprovalRequest });
+        } else if (eventType === "team") {
+          onEvent({ type: "team", detail: payload });
+        } else if (eventType === "token") {
+          onEvent({ type: "token", token: String(payload.token ?? "") });
+        }
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+}
+
+export async function respondToTeamApproval(
+  sessionId: string,
+  approved: boolean,
+): Promise<Record<string, unknown>> {
+  const response = await fetch("/api/agent/v3/approval", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, approved }),
+  });
+  if (!response.ok) throw new Error(`Approval response failed (${response.status})`);
+  return (await response.json()) as Record<string, unknown>;
 }
 
 export async function streamAgent(

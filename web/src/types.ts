@@ -23,6 +23,16 @@ export interface ChatSource {
   excerpt: string;
 }
 
+export interface TeamApprovalRequest {
+  kind: string;
+  write: {
+    kind: string;
+    target: string;
+    summary: string;
+  };
+  question: string;
+}
+
 export interface AgentTraceStep {
   step: number;
   thought: string;
