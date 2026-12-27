@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from atlas_copilot.agent import AgentRequest, BoundedReActAgent
@@ -24,6 +25,7 @@ from atlas_copilot.ingest import (
     merge_corpus,
 )
 from atlas_copilot.langchain_rag import ConversationMemory, LangChainAtlasRag
+from atlas_copilot.langgraph_agent import LangGraphAgent
 from atlas_copilot.rag import AskRequest, AskResponse
 from atlas_copilot.summarization import (
     CostLimitExceeded,
@@ -112,6 +114,7 @@ def create_app(
         application.state.documents_lock = asyncio.Lock()
         application.state.ingest_semaphore = asyncio.Semaphore(max_concurrency)
         application.state.conversation_memory = ConversationMemory()
+        application.state.agent_checkpointer = InMemorySaver()
         application.state.summarizer = active_summarizer
         application.state.telemetry_store = active_telemetry_store
         yield
@@ -285,6 +288,90 @@ def create_app(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.post("/agent/v2/stream", tags=["agent"])
+    async def agent_v2_stream(
+        payload: AgentRequest,
+        request: Request,
+    ) -> StreamingResponse:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        checkpointer: InMemorySaver = request.app.state.agent_checkpointer
+        agent = LangGraphAgent(documents, checkpointer)
+
+        async def events() -> AsyncIterator[str]:
+            yield 'event: status\ndata: {"status":"thinking"}\n\n'
+            async for update in agent.astream(
+                payload.question,
+                payload.session_id,
+                max_steps=payload.max_steps,
+                max_cost=payload.max_cost,
+            ):
+                if await request.is_disconnected():
+                    return
+                node_name = next(iter(update), "graph")
+                node_state = update[node_name]
+                if not isinstance(node_state, dict):
+                    continue
+                serialized_state: dict[str, object] = dict(node_state)
+                if "steps" in node_state:
+                    raw_steps = node_state["steps"]
+                    serialized_state["steps"] = [
+                        step.model_dump() if hasattr(step, "model_dump") else step
+                        for step in raw_steps
+                    ]
+                yield (
+                    "event: node\ndata: "
+                    + json.dumps({"node": node_name, "state": serialized_state})
+                    + "\n\n"
+                )
+                if "steps" in node_state:
+                    for step in node_state["steps"]:
+                        payload_value = (
+                            step.model_dump()
+                            if hasattr(step, "model_dump")
+                            else dict(step)
+                        )
+                        yield (
+                            "event: trace\ndata: " + json.dumps(payload_value) + "\n\n"
+                        )
+
+            state = agent.get_state(payload.session_id)
+            yield 'event: status\ndata: {"status":"streaming"}\n\n'
+            for index, word in enumerate(state["answer"].split()):
+                if await request.is_disconnected():
+                    return
+                token = word if index == 0 else f" {word}"
+                yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+                await asyncio.sleep(0.01)
+            yield (
+                "event: done\ndata: " + json.dumps({"status": state["status"]}) + "\n\n"
+            )
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/agent/resume", tags=["agent"])
+    async def agent_resume(
+        payload: AgentRequest,
+        request: Request,
+    ) -> dict[str, object]:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        checkpointer: InMemorySaver = request.app.state.agent_checkpointer
+        agent = LangGraphAgent(documents, checkpointer)
+        state = agent.resume(
+            payload.session_id,
+            payload.question,
+            max_steps=payload.max_steps,
+            max_cost=payload.max_cost,
+        )
+        return {
+            "answer": state.get("answer", ""),
+            "status": state.get("status", "completed"),
+            "steps": [step.model_dump() for step in state.get("steps", [])],
+        }
 
     @app.post("/agent/stream", tags=["agent"])
     async def agent_stream(
