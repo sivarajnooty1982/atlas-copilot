@@ -139,6 +139,27 @@ def test_summarize_returns_validated_result_and_persists_telemetry(
     assert row == ("test-model", 100, 40, 1, "succeeded")
 
 
+def test_agent_stream_emits_bounded_trace_and_answer(tmp_path: Path) -> None:
+    app = create_app(
+        data_dir=tmp_path,
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(tmp_path / "telemetry.sqlite3"),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/agent/stream",
+            json={"question": "What is 12 + 3?", "max_steps": 6, "max_cost": 0.01},
+        )
+
+    assert response.status_code == 200
+    assert "event: trace" in response.text
+    assert "calculator" in response.text
+    assert "event: token" in response.text
+    assert "Calculation" in response.text
+    assert " 15" in response.text
+
+
 def test_chat_stream_emits_status_tokens_and_done(tmp_path: Path) -> None:
     app = create_app(
         summarizer=Summarizer(FakeProvider()),

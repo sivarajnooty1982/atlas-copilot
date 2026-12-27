@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from atlas_copilot.agent import AgentRequest, BoundedReActAgent
 from atlas_copilot.errors import IngestionError
 from atlas_copilot.ingest import (
     CorpusRecord,
@@ -278,6 +279,47 @@ def create_app(
                 yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
                 await asyncio.sleep(0.01)
             yield 'event: done\ndata: {"status":"complete"}\n\n'
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/agent/stream", tags=["agent"])
+    async def agent_stream(
+        payload: AgentRequest,
+        request: Request,
+    ) -> StreamingResponse:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        agent = BoundedReActAgent(documents)
+
+        async def events() -> AsyncIterator[str]:
+            yield 'event: status\ndata: {"status":"thinking"}\n\n'
+            response = agent.run(
+                payload.question,
+                max_steps=payload.max_steps,
+                max_cost=payload.max_cost,
+            )
+
+            for step in response.steps:
+                if await request.is_disconnected():
+                    return
+                yield ("event: trace\ndata: " + json.dumps(step.model_dump()) + "\n\n")
+                await asyncio.sleep(0.02)
+
+            yield 'event: status\ndata: {"status":"streaming"}\n\n'
+            words = response.answer.split()
+            for index, word in enumerate(words):
+                if await request.is_disconnected():
+                    return
+                token = word if index == 0 else f" {word}"
+                yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+                await asyncio.sleep(0.01)
+
+            yield (
+                "event: done\ndata: " + json.dumps({"status": response.status}) + "\n\n"
+            )
 
         return StreamingResponse(
             events(),

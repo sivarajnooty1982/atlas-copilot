@@ -42,6 +42,22 @@ export function ChatPanel({ chat }: ChatPanelProps) {
               className={message.status === "sending" ? "message-sending" : ""}
             >
               {message.content}
+              {message.traces && message.traces.length > 0 && (
+                <details className="agent-trace">
+                  <summary>Agent trace ({message.traces.length} steps)</summary>
+                  <ol>
+                    {message.traces.map((trace) => (
+                      <li key={`${trace.step}-${trace.action}`}>
+                        <strong>Step {trace.step}</strong>
+                        <span>{trace.thought}</span>
+                        <code>{trace.action}({trace.action_input})</code>
+                        <span>{trace.observation}</span>
+                        <small>Cost ${trace.estimated_cost.toFixed(4)}</small>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               {message.sources && message.sources.length > 0 && (
                 <div className="chat-sources" aria-label="Answer sources">
                   {message.sources.map((source) => (

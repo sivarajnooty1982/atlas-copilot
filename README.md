@@ -13,6 +13,8 @@ The service exposes `GET /health`, `POST /ingest`, `GET /documents`, `POST /ask`
 
 The LCEL knowledge chain accepts `question`, optional `allowed_sources`, and `session_id` in `/ask` and `/ask/stream`. Memory is bounded to the six most recent turns per session. `/ask/stream` emits `sources`, `status`, `token`, and `done` Server-Sent Events.
 
+The bounded ReAct agent is available at `POST /agent/stream`. It supports `knowledge_search`, `ticket_lookup`, and `calculator` tools with configurable `max_steps` and `max_cost`. `/agent/stream` emits live `trace`, `status`, `token`, and `done` events; trace events contain only the action, input, observation, thought summary, and estimated cost, not hidden chain-of-thought.
+
 Submit paths relative to `ATLAS_DATA_DIR`:
 
 ```json
