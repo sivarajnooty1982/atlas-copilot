@@ -26,6 +26,7 @@ from atlas_copilot.ingest import (
 )
 from atlas_copilot.langchain_rag import ConversationMemory, LangChainAtlasRag
 from atlas_copilot.langgraph_agent import LangGraphAgent
+from atlas_copilot.multiagent import SupervisorTeam
 from atlas_copilot.rag import AskRequest, AskResponse
 from atlas_copilot.summarization import (
     CostLimitExceeded,
@@ -61,6 +62,11 @@ class IngestRequest(BaseModel):
 class IngestResponse(BaseModel):
     ingested: int
     total_documents: int
+
+
+class TeamApprovalRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=128)
+    approved: bool
 
 
 class DocumentsResponse(BaseModel):
@@ -115,6 +121,7 @@ def create_app(
         application.state.ingest_semaphore = asyncio.Semaphore(max_concurrency)
         application.state.conversation_memory = ConversationMemory()
         application.state.agent_checkpointer = InMemorySaver()
+        application.state.multiagent_checkpointer = InMemorySaver()
         application.state.summarizer = active_summarizer
         application.state.telemetry_store = active_telemetry_store
         yield
@@ -288,6 +295,82 @@ def create_app(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.post("/agent/v3/stream", tags=["agent"])
+    async def agent_v3_stream(
+        payload: AgentRequest,
+        request: Request,
+    ) -> StreamingResponse:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        checkpointer: InMemorySaver = request.app.state.multiagent_checkpointer
+        team = SupervisorTeam(documents, checkpointer)
+
+        async def events() -> AsyncIterator[str]:
+            yield 'event: status\ndata: {"status":"thinking"}\n\n'
+            state, interrupts = team.invoke(payload.question, payload.session_id)
+
+            for event in state.get("events", []):
+                yield ("event: team\ndata: " + json.dumps(dict(event)) + "\n\n")
+
+            if interrupts:
+                interrupt_value = getattr(interrupts[0], "value", interrupts[0])
+                yield ("event: approval\ndata: " + json.dumps(interrupt_value) + "\n\n")
+                yield 'event: done\ndata: {"status":"awaiting_approval"}\n\n'
+                return
+
+            yield 'event: status\ndata: {"status":"streaming"}\n\n'
+            answer = str(state.get("answer", ""))
+            for index, word in enumerate(answer.split()):
+                if await request.is_disconnected():
+                    return
+                token = word if index == 0 else f" {word}"
+                yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+                await asyncio.sleep(0.01)
+            yield (
+                "event: done\ndata: "
+                + json.dumps({"status": state.get("status", "completed")})
+                + "\n\n"
+            )
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/agent/v3/approval", tags=["agent"])
+    async def agent_v3_approval(
+        payload: TeamApprovalRequest,
+        request: Request,
+    ) -> dict[str, object]:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        checkpointer: InMemorySaver = request.app.state.multiagent_checkpointer
+        team = SupervisorTeam(documents, checkpointer)
+        state = team.resume(payload.session_id, approved=payload.approved)
+        return {
+            "answer": state.get("answer", ""),
+            "status": state.get("status", "denied"),
+            "approval_status": state.get("approval_status", "denied"),
+            "external_writes": state.get("external_writes", []),
+            "events": state.get("events", []),
+        }
+
+    @app.get("/agent/v3/status/{session_id}", tags=["agent"])
+    async def agent_v3_status(
+        session_id: str,
+        request: Request,
+    ) -> dict[str, object]:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        checkpointer: InMemorySaver = request.app.state.multiagent_checkpointer
+        team = SupervisorTeam(documents, checkpointer)
+        state = team.get_state(session_id)
+        return {
+            "answer": state.get("answer", ""),
+            "status": state.get("status", "running"),
+            "approval_status": state.get("approval_status", "pending"),
+            "pending_write": state.get("pending_write"),
+            "events": state.get("events", []),
+        }
 
     @app.post("/agent/v2/stream", tags=["agent"])
     async def agent_v2_stream(

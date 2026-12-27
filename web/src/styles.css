@@ -1024,6 +1024,17 @@ p {
   font-family: var(--font-mono);
 }
 
+.approval-request {
+  display: grid;
+  gap: 8px;
+  color: #46544d;
+  font-size: 12px;
+}
+
+.approval-request p {
+  margin: 0;
+}
+
 .chat-sources {
   display: flex;
   flex-wrap: wrap;

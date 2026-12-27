@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import type { AgentTraceStep, ChatMessage, ChatSource } from "../types";
+import type {
+  AgentTraceStep,
+  ChatMessage,
+  ChatSource,
+  TeamApprovalRequest,
+} from "../types";
 
 export type ChatStreamStatus = "thinking" | "streaming" | "stopped" | "sent";
 export type ChatSender = (
@@ -9,6 +14,7 @@ export type ChatSender = (
   onStatus?: (status: ChatStreamStatus) => void,
   onSources?: (sources: ChatSource[]) => void,
   onTrace?: (trace: AgentTraceStep) => void,
+  onApproval?: (approval: TeamApprovalRequest) => void,
   signal?: AbortSignal,
 ) => Promise<string | void>;
 
@@ -114,6 +120,9 @@ export function useChat(sender: ChatSender = defaultSender) {
               },
             ];
           });
+        },
+        (approval) => {
+          void approval;
         },
         controller.signal,
       );

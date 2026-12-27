@@ -19,7 +19,12 @@ import {
   X,
 } from "lucide-react";
 
-import { streamAgent, summarizeTicket } from "./lib/api";
+import {
+  respondToTeamApproval,
+  streamTeam,
+  summarizeTicket,
+} from "./lib/api";
+import type { TeamApprovalRequest } from "./types";
 import { useChat } from "./hooks/useChat";
 import type { Severity, SummaryRecord } from "./types";
 import {
@@ -69,12 +74,22 @@ function App() {
   const [ticket, setTicket] = useState(emptyTicket);
   const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState<ToastMessage>(null);
-  const chat = useChat(async (content, onToken, onStatus, _onSources, onTrace, signal) => {
-    await streamAgent(
+  const [teamApproval, setTeamApproval] =
+    useState<TeamApprovalRequest | null>(null);
+  const chat = useChat(async (
+    content,
+    onToken,
+    onStatus,
+    _onSources,
+    _onTrace,
+    _onApproval,
+    signal,
+  ) => {
+    await streamTeam(
       content,
       (event) => {
         if (event.type === "status") onStatus?.(event.status);
-        if (event.type === "trace") onTrace?.(event.trace);
+        if (event.type === "approval") setTeamApproval(event.approval);
         if (event.type === "token") onToken?.(event.token);
       },
       "web-chat",
@@ -120,6 +135,26 @@ function App() {
       });
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function respondToApproval(approved: boolean) {
+    if (!teamApproval) return;
+    try {
+      await respondToTeamApproval("web-chat", approved);
+      setTeamApproval(null);
+      setToast({
+        tone: approved ? "success" : "error",
+        message: approved
+          ? "External write approved and applied."
+          : "External write denied. No action was performed.",
+      });
+    } catch (error) {
+      setToast({
+        tone: "error",
+        message:
+          error instanceof Error ? error.message : "Approval response failed.",
+      });
     }
   }
 
@@ -533,6 +568,30 @@ function App() {
             </div>
           )}
         </form>
+      </Modal>
+
+      <Modal
+        description="A Resolver specialist proposed a consequential external write."
+        footer={
+          <>
+            <Button onClick={() => void respondToApproval(false)} variant="quiet">
+              Deny
+            </Button>
+            <Button onClick={() => void respondToApproval(true)} variant="primary">
+              Approve write
+            </Button>
+          </>
+        }
+        onClose={() => setTeamApproval(null)}
+        open={teamApproval !== null}
+        title="Approval required"
+      >
+        {teamApproval && (
+          <div className="approval-request">
+            <p><strong>Target:</strong> {teamApproval.write.target}</p>
+            <p><strong>Requested action:</strong> {teamApproval.write.summary}</p>
+          </div>
+        )}
       </Modal>
 
       {toast && (
