@@ -15,6 +15,8 @@ The LCEL knowledge chain accepts `question`, optional `allowed_sources`, and `se
 
 The bounded ReAct agent is available at `POST /agent/stream`. It supports `knowledge_search`, `ticket_lookup`, and `calculator` tools with configurable `max_steps` and `max_cost`. `/agent/stream` emits live `trace`, `status`, `token`, and `done` events; trace events contain only the action, input, observation, thought summary, and estimated cost, not hidden chain-of-thought.
 
+Agent v2 uses a LangGraph state machine at `POST /agent/v2/stream`. Its graph state includes the question, selected action, observation, retry count, step count, estimated cost, status, answer, and trace. The app-scoped checkpointer persists runs by `session_id`; `POST /agent/resume` resumes the checkpointed thread. Graph events stream node, trace, status, token, and completion updates into the React client.
+
 Submit paths relative to `ATLAS_DATA_DIR`:
 
 ```json

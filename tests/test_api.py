@@ -139,6 +139,32 @@ def test_summarize_returns_validated_result_and_persists_telemetry(
     assert row == ("test-model", 100, 40, 1, "succeeded")
 
 
+def test_agent_v2_stream_and_resume(tmp_path: Path) -> None:
+    app = create_app(
+        data_dir=tmp_path,
+        summarizer=Summarizer(FakeProvider()),
+        telemetry_store=TelemetryStore(tmp_path / "telemetry.sqlite3"),
+    )
+
+    with TestClient(app) as client:
+        streamed = client.post(
+            "/agent/v2/stream",
+            json={"question": "What is 12 + 3?", "session_id": "graph-thread"},
+        )
+        resumed = client.post(
+            "/agent/resume",
+            json={"question": "What is 12 + 3?", "session_id": "graph-thread"},
+        )
+
+    assert streamed.status_code == 200
+    assert "event: node" in streamed.text
+    assert "event: trace" in streamed.text
+    assert "Calculation result: 15" in streamed.text
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "completed"
+    assert resumed.json()["steps"]
+
+
 def test_agent_stream_emits_bounded_trace_and_answer(tmp_path: Path) -> None:
     app = create_app(
         data_dir=tmp_path,

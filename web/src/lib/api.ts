@@ -44,7 +44,7 @@ export async function streamAgent(
   sessionId = "web-chat",
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch("/api/agent/stream", {
+  const response = await fetch("/api/agent/v2/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify({ question, session_id: sessionId }),
