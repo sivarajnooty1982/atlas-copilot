@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Literal, TypedDict, cast
 
 from langchain_core.runnables import RunnableConfig
@@ -8,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from atlas_copilot.ingest.schemas import CorpusRecord
-from atlas_copilot.rag import HybridRetriever
+from atlas_copilot.mcp_tools import MCPToolClient
 
 
 class ApprovalRequest(TypedDict):
@@ -45,7 +46,8 @@ class SupervisorTeam:
     ) -> None:
         self.records = records
         self.checkpointer = checkpointer or InMemorySaver()
-        self.researcher = HybridRetriever(records)
+        mcp_token = os.environ.get("ATLAS_MCP_TOKEN") or None
+        self.mcp = MCPToolClient(records, token=mcp_token)
 
         builder = StateGraph(MultiAgentState)
         builder.add_node("supervisor", self._supervisor)
@@ -114,12 +116,15 @@ class SupervisorTeam:
         return str(state["route"])
 
     def _researcher(self, state: MultiAgentState) -> dict[str, object]:
-        passages = self.researcher.retrieve(state["question"], limit=3)
-        if not passages:
+        result = self.mcp.knowledge_search(state["question"], token=None)
+        matches = result.get("matches", [])
+        if not isinstance(matches, list) or not matches:
             output = "No knowledge-base matches found."
         else:
             output = "\n".join(
-                f"{passage.title}: {passage.text}" for passage in passages
+                f"{match['title']}: {match['text']}"
+                for match in matches
+                if isinstance(match, dict)
             )
         event: SpecialistEvent = {
             "specialist": "researcher",
@@ -156,6 +161,25 @@ class SupervisorTeam:
                 "status": "awaiting_approval",
                 "events": [*state.get("events", []), event],
             }
+
+        result = self.mcp.ticket_lookup(state["question"], token=None)
+        ticket_matches = result.get("tickets", [])
+        if isinstance(ticket_matches, list):
+            for ticket in ticket_matches:
+                if isinstance(ticket, dict):
+                    output = (
+                        f"{ticket.get('ticket_id')} | {ticket.get('title')}: "
+                        f"{ticket.get('content')}"
+                    )
+                    ticket_match_event: SpecialistEvent = {
+                        "specialist": "resolver",
+                        "action": "ticket_lookup",
+                        "detail": output,
+                    }
+                    return {
+                        "resolver_output": output,
+                        "events": [*state.get("events", []), ticket_match_event],
+                    }
 
         matches = [
             record for record in self.records.values() if record.kind == "ticket"

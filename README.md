@@ -17,6 +17,16 @@ The bounded ReAct agent is available at `POST /agent/stream`. It supports `knowl
 
 Agent v2 uses a LangGraph state machine at `POST /agent/v2/stream`. Its graph state includes the question, selected action, observation, retry count, step count, estimated cost, status, answer, and trace. The app-scoped checkpointer persists runs by `session_id`; `POST /agent/resume` resumes the checkpointed thread. Graph events stream node, trace, status, token, and completion updates into the React client.
 
+The atlas-mcp server exposes only read-only `knowledge_search` and `ticket_lookup` tools. Start it over stdio with:
+
+```powershell
+$env:ATLAS_DATA_DIR = (Join-Path $PWD "data")
+$env:ATLAS_MCP_TOKEN = "<token>"
+uv run python scripts/atlas_mcp_server.py
+```
+
+Set `ATLAS_MCP_TOKEN` to require bearer-token authentication. `knowledge_search` requires `knowledge.read`; `ticket_lookup` requires `tickets.read`. External-write tools are intentionally not exposed. MCP tool output is sanitized before specialist state receives it, blocking instruction override, hidden-system prompt, secret/credential, and tool-injection patterns.
+
 Agent v3 uses a supervisor-led team graph. `POST /agent/v3/stream` routes the request to the Researcher, Resolver, or Writer specialist and streams specialist events. Consequential external writes pause at `POST /agent/v3/stream` with an approval payload; `POST /agent/v3/approval` resumes the exact thread with approval or denial. `GET /agent/v3/status/{session_id}` returns the paused state. Approved writes are recorded in the checkpointed state; denied writes perform no external action.
 
 Submit paths relative to `ATLAS_DATA_DIR`:
