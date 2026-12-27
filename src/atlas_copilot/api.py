@@ -22,7 +22,8 @@ from atlas_copilot.ingest import (
     load_rest_from_environment,
     merge_corpus,
 )
-from atlas_copilot.rag import AskRequest, AskResponse, answer_question
+from atlas_copilot.langchain_rag import ConversationMemory, LangChainAtlasRag
+from atlas_copilot.rag import AskRequest, AskResponse
 from atlas_copilot.summarization import (
     CostLimitExceeded,
     OpenAICompatibleProvider,
@@ -109,6 +110,7 @@ def create_app(
         application.state.documents = {}
         application.state.documents_lock = asyncio.Lock()
         application.state.ingest_semaphore = asyncio.Semaphore(max_concurrency)
+        application.state.conversation_memory = ConversationMemory()
         application.state.summarizer = active_summarizer
         application.state.telemetry_store = active_telemetry_store
         yield
@@ -235,7 +237,53 @@ def create_app(
     @app.post("/ask", response_model=AskResponse, tags=["chat"])
     async def ask(payload: AskRequest, request: Request) -> AskResponse:
         documents: dict[str, CorpusRecord] = request.app.state.documents
-        return answer_question(payload.question, documents, payload.allowed_sources)
+        memory: ConversationMemory = request.app.state.conversation_memory
+        chain = LangChainAtlasRag(
+            documents,
+            memory=memory,
+            allowed_sources=payload.allowed_sources,
+        )
+        return chain.answer(payload.question, payload.session_id)
+
+    @app.post("/ask/stream", tags=["chat"])
+    async def ask_stream(payload: AskRequest, request: Request) -> StreamingResponse:
+        documents: dict[str, CorpusRecord] = request.app.state.documents
+        memory: ConversationMemory = request.app.state.conversation_memory
+        chain = LangChainAtlasRag(
+            documents,
+            memory=memory,
+            allowed_sources=payload.allowed_sources,
+        )
+
+        async def events() -> AsyncIterator[str]:
+            yield 'event: status\ndata: {"status":"thinking"}\n\n'
+            response = chain.answer(payload.question, payload.session_id)
+            if await request.is_disconnected():
+                return
+
+            citations_payload = [
+                citation.model_dump() for citation in response.citations
+            ]
+            yield (
+                "event: sources\ndata: "
+                + json.dumps({"sources": citations_payload})
+                + "\n\n"
+            )
+            yield 'event: status\ndata: {"status":"streaming"}\n\n'
+            words = response.answer.split()
+            for index, word in enumerate(words):
+                if await request.is_disconnected():
+                    return
+                token = word if index == 0 else f" {word}"
+                yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+                await asyncio.sleep(0.01)
+            yield 'event: done\ndata: {"status":"complete"}\n\n'
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/chat/stream", tags=["chat"])
     async def chat_stream(

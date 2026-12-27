@@ -9,7 +9,9 @@ $env:ATLAS_DATA_DIR = (Join-Path $PWD "data")
 uv run uvicorn atlas_copilot.api:app --reload
 ```
 
-The service exposes `GET /health`, `POST /ingest`, `GET /documents`, and `POST /summarize`. FastAPI publishes its interactive schema at `/docs` and the OpenAPI document at `/openapi.json`.
+The service exposes `GET /health`, `POST /ingest`, `GET /documents`, `POST /ask`, `POST /ask/stream`, and `POST /summarize`. FastAPI publishes its interactive schema at `/docs` and the OpenAPI document at `/openapi.json`.
+
+The LCEL knowledge chain accepts `question`, optional `allowed_sources`, and `session_id` in `/ask` and `/ask/stream`. Memory is bounded to the six most recent turns per session. `/ask/stream` emits `sources`, `status`, `token`, and `done` Server-Sent Events.
 
 Submit paths relative to `ATLAS_DATA_DIR`:
 
@@ -22,6 +24,16 @@ Submit paths relative to `ATLAS_DATA_DIR`:
 ```
 
 Set `ATLAS_TICKETS_API_URL` before starting the service to enable REST ingestion with `"include_rest": true`. If the upstream requires authentication, set `ATLAS_API_TOKEN` as well. REST retries are bounded, and concurrent source loads are limited to five by default.
+
+To enable LangSmith tracing for the LCEL chain, configure:
+
+```powershell
+$env:LANGSMITH_API_KEY = "<key>"
+$env:LANGSMITH_TRACING = "true"
+$env:LANGSMITH_PROJECT = "atlas-copilot"
+```
+
+Tracing is disabled when `LANGSMITH_TRACING` and `LANGCHAIN_TRACING_V2` are unset.
 
 For ticket summaries, configure `OPENAI_API_KEY`. `OPENAI_BASE_URL` and `OPENAI_MODEL` select an OpenAI-compatible provider and model. The default timeout is 15 seconds, the default maximum is two attempts, and the default per-request cost cap is `$0.01`. Configure `LLM_INPUT_COST_PER_MILLION` and `LLM_OUTPUT_COST_PER_MILLION` to match the provider's current pricing. Each summary request's token usage, estimated and actual cost, outcome, and request ID are stored in SQLite at `ATLAS_TELEMETRY_DB`, which defaults to `telemetry.sqlite3` inside `ATLAS_DATA_DIR`.
 

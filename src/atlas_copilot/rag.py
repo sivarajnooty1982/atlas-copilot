@@ -13,6 +13,7 @@ from atlas_copilot.ingest.schemas import CorpusRecord
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2_000)
     allowed_sources: list[str] | None = None
+    session_id: str = Field(default="default", min_length=1, max_length=128)
 
 
 class SourceCitation(BaseModel):

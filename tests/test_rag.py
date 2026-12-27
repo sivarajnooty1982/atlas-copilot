@@ -1,4 +1,5 @@
 from atlas_copilot.ingest.schemas import CorpusRecord
+from atlas_copilot.langchain_rag import ConversationMemory, LangChainAtlasRag
 from atlas_copilot.rag import (
     EvaluationExample,
     HybridRetriever,
@@ -35,6 +36,16 @@ def test_hybrid_retriever_returns_relevant_passage() -> None:
 
     assert passages
     assert passages[0].record_id == "document:reset"
+
+
+def test_langchain_rag_preserves_memory_per_session() -> None:
+    memory = ConversationMemory(max_turns=2)
+    chain = LangChainAtlasRag(_records(), memory=memory)
+
+    chain.answer("How long do reset links last?", "session-a")
+
+    assert "reset links" in memory.history("session-a")
+    assert memory.history("session-b") == ""
 
 
 def test_evaluation_report_calculates_v2_lift() -> None:
