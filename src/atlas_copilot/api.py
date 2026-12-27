@@ -122,7 +122,9 @@ def create_app(
 
     allowed_origins = [
         origin.strip()
-        for origin in os.getenv("ATLAS_CORS_ORIGINS", "http://localhost:5173").split(",")
+        for origin in os.getenv("ATLAS_CORS_ORIGINS", "http://localhost:5173").split(
+            ","
+        )
         if origin.strip()
     ]
     app.add_middleware(
@@ -233,7 +235,7 @@ def create_app(
     @app.post("/ask", response_model=AskResponse, tags=["chat"])
     async def ask(payload: AskRequest, request: Request) -> AskResponse:
         documents: dict[str, CorpusRecord] = request.app.state.documents
-        return answer_question(payload.question, documents)
+        return answer_question(payload.question, documents, payload.allowed_sources)
 
     @app.post("/chat/stream", tags=["chat"])
     async def chat_stream(
@@ -244,13 +246,13 @@ def create_app(
             service: Summarizer = request.app.state.summarizer
             telemetry = RequestTelemetry(str(uuid4()), service.provider.model)
             try:
-                yield "event: status\ndata: {\"status\":\"thinking\"}\n\n"
+                yield 'event: status\ndata: {"status":"thinking"}\n\n'
                 summary = await service.summarize(payload, telemetry)
 
                 if await request.is_disconnected():
                     return
 
-                yield "event: status\ndata: {\"status\":\"streaming\"}\n\n"
+                yield 'event: status\ndata: {"status":"streaming"}\n\n'
                 words = summary.summary.split()
                 for index, word in enumerate(words):
                     if await request.is_disconnected():
